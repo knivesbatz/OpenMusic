@@ -82,7 +82,8 @@ object MediaBridge {
     val data = JSObject()
     data.put("action", action)
     if (positionMs != null) data.put("positionMs", positionMs)
-    val wv = webView
+    // The app's screen may be gone while its page still plays (see [page]).
+    val wv = webView ?: page
     if (wv == null) {
       sendToChannel(data)
       return

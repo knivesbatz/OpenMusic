@@ -98,6 +98,11 @@ function usePullToClose(close: () => void) {
       el.style.transition = "transform 200ms cubic-bezier(0.2, 0, 0, 1)";
       el.style.transform = "";
     },
+    // The system took the touch over (a call, the notification shade): back in place.
+    onTouchCancel: () => {
+      g.current = null;
+      if (ref.current) ref.current.style.transform = "";
+    },
   };
   return { ref, handlers, slideOut };
 }
@@ -144,6 +149,10 @@ function useArtSwipe() {
         requestAnimationFrame(() => requestAnimationFrame(() => set(0, false, true)));
       }, 180);
     },
+    onTouchCancel: () => {
+      g.current = null;
+      set(0, false, true);
+    },
   };
 }
 
@@ -172,7 +181,7 @@ export function PhonePlayer() {
             <I.IMore size={24} />
           </button>
         </div>
-        <div className="pp-art-swipe" ref={swipe.ref} onTouchStart={swipe.onTouchStart} onTouchMove={swipe.onTouchMove} onTouchEnd={swipe.onTouchEnd}>
+        <div className="pp-art-swipe" ref={swipe.ref} onTouchStart={swipe.onTouchStart} onTouchMove={swipe.onTouchMove} onTouchEnd={swipe.onTouchEnd} onTouchCancel={swipe.onTouchCancel}>
           {tr ? <Art src={tr.artwork} size={800} className={cls("pp-art", !playing && "paused")} alt={tr.album ?? tr.title} /> : <div className="pp-art art" />}
         </div>
         <div className="pp-gap" />
@@ -208,7 +217,7 @@ export function PhonePlayer() {
             <LyricsView track={tr} />
           </section>
         )}
-        {tr?.artistId && <AboutArtist id={tr.artistId} />}
+        {tr?.artistId && <AboutArtist key={tr.artistId} id={tr.artistId} />}
       </div>
       {queueOpen && <PhoneQueue />}
     </div>
@@ -270,6 +279,8 @@ export function PhoneQueue() {
   const [drag, setDrag] = useState<{ uid: string; from: number; dy: number } | null>(null);
   const startY = useRef(0);
   const close = () => useUi.setState({ queueOpen: false });
+  // A long queue draws as it's scrolled: thousands of rows at once froze phones.
+  const [shown, setShown] = useState(100);
 
   const onDown = (e: React.PointerEvent, uid: string, from: number) => {
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
@@ -306,7 +317,13 @@ export function PhoneQueue() {
             {t("clearQueue")}
           </button>
         </div>
-        <div className="pq-list" onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
+        <div
+          className="pq-list"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            if (shown < upcoming.length && el.scrollTop + el.clientHeight > el.scrollHeight - 1500) setShown(shown + 100);
+          }}
+          onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
           {curTrack && (
             <div className="pq-row current">
               <Art src={curTrack.artwork} size={120} className="sm" />
@@ -323,7 +340,7 @@ export function PhoneQueue() {
               </button>
             </div>
           )}
-          {upcoming.map((it, i) => (
+          {upcoming.slice(0, shown).map((it, i) => (
             <QueueRow
               key={it.uid}
               track={it.track}

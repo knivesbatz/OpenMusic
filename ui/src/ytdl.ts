@@ -69,9 +69,11 @@ async function poToken(videoId: string): Promise<string> {
   return m.mint(videoId);
 }
 
-/** Drop the minter (YouTube stopped accepting its tokens); the next token starts afresh. */
+/** YouTube refused what they made: the next song gets a fresh token minter and a fresh session
+ * (with YouTube's current player script; an old one makes bad stream URLs). */
 export function resetPoTokens() {
   minter = null;
+  session = null;
 }
 
 // ---- The song's audio stream ----------------------------------------------------------------------

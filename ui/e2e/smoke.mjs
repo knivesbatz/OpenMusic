@@ -768,7 +768,13 @@ await test("Android feels like Spotify: swipe the cover to skip, pull the song s
   await p.waitForSelector(".mobile-tabs");
   // Pages scroll on under the tabs.
   assert.equal(await p.evaluate(() => getComputedStyle(document.querySelector(".mobile-tabs")).position), "absolute");
-  await p.locator(".playerbar").click({ position: { x: 150, y: 30 } });
+  // A swipe on the mini player skips, and the next tap on it still opens the song screen.
+  const mini = await p.locator(".playerbar").boundingBox();
+  const was = await p.locator(".pb-meta .name").textContent();
+  await drag(mini.x + 220, mini.y + 30, mini.x + 60, mini.y + 30);
+  await p.waitForFunction((t) => document.querySelector(".pb-meta .name")?.textContent !== t, was);
+  await p.waitForTimeout(400);
+  await drag(mini.x + 260, mini.y + 32, mini.x + 260, mini.y + 32, 0); // beside the title, not on it
   await p.waitForSelector(".pp .pp-art-swipe");
   await p.waitForTimeout(400);
   const title = async () => (await p.locator(".pp-title").textContent()).trim();
@@ -799,10 +805,16 @@ await test("Android feels like Spotify: swipe the cover to skip, pull the song s
 
 await test("Android: a page replaced by a newer one stops playing and leaves the notification alone; the heart likes the song", async (p) => {
   await p.waitForFunction(() => typeof window.__omShutdown === "function" && typeof window.__omMedia === "function");
-  // The cover widget's heart likes the playing song, and the notification hears about it.
-  const before = await p.evaluate(() => window.__NP.length);
-  await p.evaluate(() => window.__omMedia({ action: "like" }));
-  await p.waitForFunction((n) => window.__NP.length > n && window.__NP.at(-1).liked !== window.__NP[0].liked, before);
+  // The cover widget's heart likes the playing song (and again: unlikes it), and the notification
+  // hears about it each time.
+  const press = async () => {
+    const n = await p.evaluate(() => window.__NP.length);
+    await p.evaluate(() => window.__omMedia({ action: "like" }));
+    await p.waitForFunction((k) => window.__NP.length > k, n);
+    return p.evaluate(() => window.__NP.at(-1).liked);
+  };
+  const once = await press();
+  assert.equal(await press(), !once);
   assert.equal(typeof (await p.evaluate(() => window.__NP.at(-1).canLike)), "boolean");
   // Updates are numbered from the clock, so a newly opened page always wins.
   assert.ok((await p.evaluate(() => window.__NP.at(-1).seq)) > 1_600_000_000_000);
@@ -926,6 +938,80 @@ await test("Normalize volume: the switch reveals the level, and both are saved",
     d.settings_set = (a) => ((d.__saved = a.settings), null);
   },
 });
+
+/** Songs that really play: tones of `secs` seconds, in a queue of two. `__DELAY`: how long the core
+ * takes to answer with a stream (ms). `sounding(p)`: how many songs can be heard. */
+const realSongs = (secs) => ({
+  content: `(${(secs) => {
+    const rate = 4000, n = rate * secs, buf = new ArrayBuffer(44 + n), v = new DataView(buf);
+    const w = (o, str) => [...str].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+    w(0, "RIFF"); v.setUint32(4, 36 + n, true); w(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+    v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true);
+    v.setUint16(34, 8, true); w(36, "data"); v.setUint32(40, n, true);
+    for (let i = 0; i < n; i++) v.setUint8(44 + i, 128 + Math.round(4 * Math.sin(i / 8)));
+    const wav = URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+    const A = window.Audio;
+    window.__AUDIOS = [];
+    window.Audio = function (...a) {
+      const x = new A(...a);
+      window.__AUDIOS.push(x);
+      return x;
+    };
+    window.__DELAY = 0;
+    const d = window.__MOCK__;
+    d.resolve_stream = async () => (await new Promise((r) => setTimeout(r, window.__DELAY)), { kind: "url", url: wav, quality: "test", offline: false });
+    d.settings_get = { crossfade: 0, volume: 0.5, gapless: false };
+    d.queue_load = { ...d.queue_load, tracks: d.queue_load.tracks.slice(0, 2).map((x) => ({ ...x, m: false, t: { ...x.t, durationMs: secs * 1000 } })), index: 0, position: 0, repeat: "off", shuffle: false };
+  }})(${secs})`,
+});
+const sounding = (p) => p.evaluate(() => window.__AUDIOS.filter((a) => !a.paused && !a.ended).length);
+const heard = (p) => p.waitForFunction(() => window.__AUDIOS.filter((a) => !a.paused && a.currentTime > 0.2).length === 1);
+
+await test("Next on the last song stops it: the buttons and the sound agree", async (p) => {
+  await p.click('.playerbar button[aria-label="Play"]');
+  await heard(p);
+  await p.click('.playerbar button[aria-label="Next"]');
+  await p.waitForFunction(() => document.querySelector(".pb-meta .name")?.textContent?.trim() !== "Slow Lights");
+  await heard(p);
+  await p.click('.playerbar button[aria-label="Next"]');
+  await p.waitForSelector('.playerbar button[aria-label="Play"]');
+  await p.waitForTimeout(300);
+  assert.equal(await sounding(p), 0, "still playing while it says paused");
+}, { init: realSongs(60) });
+
+await test("Pausing while the next song loads keeps it paused, and the old one is silent at once", async (p) => {
+  await p.click('.playerbar button[aria-label="Play"]');
+  await heard(p);
+  await p.evaluate(() => (window.__DELAY = 900));
+  await p.click('.playerbar button[aria-label="Next"]');
+  await p.waitForTimeout(150);
+  assert.equal(await sounding(p), 0, "the old song plays on under the new one's name");
+  await p.click('.playerbar button[aria-label="Pause"]');
+  await p.waitForTimeout(1300);
+  assert.equal(await sounding(p), 0, "it started although it was paused");
+  await p.click('.playerbar button[aria-label="Play"]');
+  await heard(p);
+}, { init: realSongs(60) });
+
+await test("Sleep timer, End of track: the next song doesn't start", async (p) => {
+  await p.click('.playerbar button[aria-label="Sleep timer"]');
+  await p.click('.menu button:has-text("End of")');
+  await p.click('.playerbar button[aria-label="Play"]');
+  await heard(p);
+  await p.waitForFunction(() => document.querySelector(".pb-meta .name")?.textContent?.trim() !== "Slow Lights");
+  await p.waitForTimeout(700);
+  assert.equal(await sounding(p), 0, "the next song plays");
+  await p.waitForSelector('.playerbar button[aria-label="Play"]');
+}, { init: realSongs(3) });
+
+await test("After a restart the song goes on from where it was", async (p) => {
+  await p.click('.playerbar button[aria-label="Play"]');
+  await p.waitForFunction(() => window.__AUDIOS.some((a) => a.currentTime > 3));
+  await p.click('.playerbar button[aria-label="Pause"]');
+  await p.waitForTimeout(200);
+  await p.reload();
+  await p.waitForFunction(() => /^0:0[2-9]$/.test(document.querySelector(".playerbar .time")?.textContent ?? ""));
+}, { init: realSongs(60) });
 
 await test("Crossfade still reaches full volume when the page's timers are throttled (background)", async (p) => {
   await p.click('.playerbar button[aria-label="Play"]');

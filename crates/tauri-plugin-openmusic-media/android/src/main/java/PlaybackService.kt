@@ -157,7 +157,9 @@ class PlaybackService : Service() {
   }
 
   override fun onTaskRemoved(rootIntent: Intent?) {
-    // Swiping the app away ends playback, like most music apps.
+    // Swiping the app away ends playback, like most music apps. The page goes first: it can
+    // outlive its screen, and would play on with no notification to stop it.
+    MediaBridge.emit("pause")
     stopPlayback()
   }
 

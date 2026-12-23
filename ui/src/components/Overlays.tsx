@@ -36,6 +36,10 @@ function MenuSheet({ items, head }: { items: MenuItem[]; head?: MenuHead }) {
       startY.current = null;
       setDrag(0);
     },
+    onTouchCancel: () => {
+      startY.current = null;
+      setDrag(0);
+    },
   };
   return (
     <div className="sheet-bg" onClick={(e) => e.target === e.currentTarget && closeMenu()} onContextMenu={(e) => e.preventDefault()}>

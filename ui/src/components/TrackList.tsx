@@ -55,7 +55,7 @@ export function TrackList({ tracks, context, showAlbum = true, showArt = true, n
     const measure = () => setMargin(el.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop);
     measure();
     // Content above may still grow (several lists on one page, loading as they scroll into view).
-    const content = sc.firstElementChild;
+    const content = el.closest(".page");
     if (!content || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(measure);
     ro.observe(content);
