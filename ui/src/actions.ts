@@ -246,21 +246,24 @@ function likeAllItem(tracks: () => Promise<Track[]>, id: string): MenuItem[] {
 export async function downloadTracks(tracks: Track[], collectionId?: string) {
   const eligible = tracks.filter(downloadable);
   if (!eligible.length) return toast(t("downloadsUnsupported"));
+  // Ask before a big one: 50 songs, or 10 podcast episodes (often an hour each).
+  const { done: have } = useDownloadState.getState();
+  const n = eligible.filter((x) => !have.has(x.id)).length;
+  const episodes = eligible.every((x) => x.episode);
+  if (n > (episodes ? 10 : 50) && !(await confirmDialog({ title: t("download"), body: t(episodes ? "downloadEpisodesWarn" : "downloadLargeWarn", { n }), confirm: t("download") }))) return;
   // A playlist or album downloaded as a whole shows Spotify's green mark once its songs are here.
   if (collectionId) setCollectionDownload(collectionId, eligible.map((x) => x.id));
-  if (eligible.length > 50 && !(await confirmDialog({ title: t("download"), body: t("downloadLargeWarn", { n: eligible.length }), confirm: t("download") })))
-    return;
   const plex = eligible.filter((x) => x.source === "plex");
   const yt = eligible.filter((x) => x.source === "youtube");
   try {
     let n = plex.length ? await api.downloadTracks(plex) : 0;
     const queued = yt.length ? await api.ytDownloadQueue(yt) : [];
     n += queued.length;
-    toast(t("downloadStarted", { n }));
+    toast(t(episodes ? "downloadEpisodesStarted" : "downloadStarted", { n }));
     if (queued.length) {
       const { downloadYouTube } = await import("./ytdl");
       const failed = await downloadYouTube(queued);
-      if (failed.length) toast(t("downloadsFailed", { n: failed.length }));
+      if (failed.length) toast(t(episodes ? "downloadEpisodesFailed" : "downloadsFailed", { n: failed.length }));
     }
   } catch (e) {
     toast(localError(e));
@@ -273,7 +276,10 @@ export async function removeDownloads(tracks: Track[], collectionId?: string) {
   if (collectionId) setCollectionDownload(collectionId, null);
   const done = useDownloadState.getState().done;
   const busy = useDownloadState.getState().busy;
-  for (const x of tracks.filter((x) => done.has(x.id) || busy.has(x.id))) await api.downloadRemove(x.id).catch(() => {});
+  const here = tracks.filter((x) => done.has(x.id) || busy.has(x.id));
+  // First, so none of the waiting ones starts while the others are being removed.
+  if (here.some((x) => x.source === "youtube")) (await import("./ytdl")).cancelYouTube(here.map((x) => x.id));
+  for (const x of here) await api.downloadRemove(x.id).catch(() => {});
 }
 
 /** The menu entry for a list of songs: Download, or Remove download once they're all here. */

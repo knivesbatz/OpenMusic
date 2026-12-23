@@ -206,6 +206,8 @@ pub fn is_youtube_media_url(url: &str) -> bool {
 /// fetch, leaving out those done or already on their way.
 pub fn queue_youtube(state: &AppState, tracks: &[Track]) -> Result<Vec<Track>> {
     let db = state.db();
+    // One transaction: a podcast can be hundreds of episodes.
+    let tx = db.conn.unchecked_transaction()?;
     let mut out = Vec::new();
     for t in tracks.iter().filter(|t| t.source == Source::Youtube) {
         let existing: Option<String> = db.conn.query_row("SELECT status FROM downloads WHERE track_id=?1", [&t.id], |r| r.get(0)).optional()?;
@@ -219,7 +221,14 @@ pub fn queue_youtube(state: &AppState, tracks: &[Track]) -> Result<Vec<Track>> {
         )?;
         out.push(t.clone());
     }
+    tx.commit()?;
     Ok(out)
+}
+
+/// Still wanted: not removed from Downloads (or cancelled) while it waited its turn.
+fn wanted(state: &AppState, id: &str) -> bool {
+    let status: Option<String> = state.db().conn.query_row("SELECT status FROM downloads WHERE track_id=?1", [id], |r| r.get(0)).optional().ok().flatten();
+    status.is_some_and(|s| s != "cancelled")
 }
 
 /// Mark a queued YouTube song failed (its stream couldn't be worked out).
@@ -248,6 +257,9 @@ pub async fn run_youtube(app: &AppHandle, state: &AppState, t: &Track, url: &str
 
 async fn fetch_ranges(app: &AppHandle, state: &AppState, t: &Track, url: &str, size: u64, ext: &str, cancel: &AtomicBool) -> Result<()> {
     let _slot = state.download_slots.acquire().await.map_err(|_| Error::Cancelled)?;
+    if cancel.load(Ordering::Relaxed) || !wanted(state, &t.id) {
+        return Err(Error::Cancelled);
+    }
     tokio::fs::create_dir_all(&state.dirs.downloads).await?;
     let final_path = state.dirs.downloads.join(format!("{}.{ext}", safe_name(&t.id)));
     let part = final_path.with_extension(format!("{ext}.part"));
@@ -359,5 +371,8 @@ mod tests {
         let listed = list(&state).unwrap();
         assert_eq!(listed.len(), 2);
         assert!(listed.iter().all(|d| d.status == "queued"));
+        assert!(wanted(&state, &a.id));
+        remove(&state, &a.id).unwrap();
+        assert!(!wanted(&state, &a.id), "removed while it waited: not fetched");
     }
 }

@@ -131,6 +131,8 @@ export const api = {
   overrideIds: () => call<string[]>("override_ids"),
   album: (id: string) => call<T.AlbumPage>("album", { id }),
   playlist: (id: string) => call<T.PlaylistPage>("playlist", { id }),
+  /** Every episode of a show (`playlist` has only the newest ones). */
+  podcastEpisodes: (id: string) => call<T.Track[]>("podcast_episodes", { id }),
   library: (refresh: boolean) => call<T.Library>("library", { refresh }).then(noteParts),
   radio: (track: T.Track) => call<T.Track[]>("radio", { track }),
   mediaUpdate: (now: T.NowPlaying) => call<void>("media_update", { now }),

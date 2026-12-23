@@ -353,6 +353,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             commands::override_ids,
             commands::album,
             commands::playlist,
+            commands::podcast_episodes,
             commands::library,
             commands::radio,
             commands::autoplay_tracks,

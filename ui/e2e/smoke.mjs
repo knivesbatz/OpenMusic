@@ -8,8 +8,12 @@ import { chromium } from "playwright";
 
 const mock = fileURLToPath(new URL("./mock-backend.js", import.meta.url));
 const ytOverrides = fileURLToPath(new URL("./yt-overrides.js", import.meta.url));
-const server = await preview({ preview: { port: 4174, strictPort: true }, logLevel: "error" });
-const base = "http://localhost:4174/";
+// SHARD=1/4 runs every fourth test (on its own port), so shards can run side by side.
+const [shard, shards] = (process.env.SHARD ?? "1/1").split("/").map(Number);
+let nth = 0;
+const port = 4173 + shard;
+const server = await preview({ preview: { port, strictPort: true }, logLevel: "error" });
+const base = `http://localhost:${port}/`;
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
 const results = [];
 
@@ -33,6 +37,7 @@ async function openSettings(p) {
  */
 async function test(name, fn, { youtube = false, scenario = "both", init, userAgent, ready = ".playerbar" } = {}) {
   if (process.env.ONLY && !new RegExp(process.env.ONLY, "i").test(name)) return;
+  if (nth++ % shards !== shard - 1) return;
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, userAgent });
   page.setDefaultTimeout(15000);
   const errors = [];
@@ -249,6 +254,54 @@ await test(
     assert.match(await p.locator(".ep-row .ep-title").first().textContent(), /Lost Tomb Pt\. 1/);
   },
   { youtube: true },
+);
+
+await test(
+  "Podcast: Download all takes every episode of the show, and removing it stops the ones still waiting",
+  async (p) => {
+    await p.click('.sidebar .side-cat:has-text("Podcasts")');
+    await p.locator(".main .card", { hasText: "Conspiracy Theories" }).first().click();
+    // The page has the 3 newest; the rest of the show (12 in all) follows.
+    await p.waitForFunction(() => document.querySelectorAll(".podcast-page .ep-row").length === 12);
+    const btn = p.locator(".podcast-page .dl-all");
+    assert.equal((await btn.textContent()).trim(), "Download all");
+    // Many episodes: asks first, and Cancel starts nothing.
+    await btn.click();
+    await p.locator(".dialog", { hasText: "Download 12 episodes?" }).locator("button", { hasText: "Cancel" }).click();
+    assert.equal(await p.evaluate(() => window.__QUEUED), undefined);
+    await btn.click();
+    await p.locator(".dialog").getByRole("button", { name: "Download", exact: true }).click();
+    await p.waitForFunction(() => window.__QUEUED === 12);
+    await p.waitForFunction(() => document.querySelector(".dl-all")?.textContent.includes("Downloading"));
+    // Two at a time are being worked out (yt_fetch hangs here). Remove, then let them fail: the
+    // other ten never start, and nothing is reported as failed.
+    await btn.click();
+    await p.locator(".dialog").getByRole("button", { name: "Remove download" }).click();
+    await p.waitForFunction(() => document.querySelector(".dl-all")?.textContent.includes("Download all"));
+    const calls = await p.evaluate(() => window.__FETCHES);
+    await p.evaluate(() => window.__RELEASE());
+    await p.waitForTimeout(500);
+    assert.equal(await p.evaluate(() => window.__FETCHES), calls, "a removed episode still started");
+    assert.equal(await p.locator(".toast", { hasText: "couldn't be downloaded" }).count(), 0);
+  },
+  {
+    youtube: true,
+    init: () => {
+      const d = window.__MOCK__;
+      const three = d.playlist({ id: "yt:MPSPshow" }).tracks;
+      d.podcast_episodes = () => Array.from({ length: 12 }, (_, i) => ({ ...three[0], id: "yt:ep" + (i + 1), streamKey: "ep" + (i + 1), title: "The Lost Tomb Pt. " + (i + 1) }));
+      const queue = d.yt_download_queue;
+      d.yt_download_queue = (a) => ((window.__QUEUED = a.tracks.length), queue(a));
+      window.__FETCHES = 0;
+      const gate = new Promise((r) => (window.__RELEASE = r));
+      // Each episode that starts asks for a session's config first (the failed one isn't kept).
+      d.yt_fetch = async (a) => {
+        if (a.url.includes("/config")) window.__FETCHES++;
+        await gate;
+        throw { code: "http", message: "network error: offline (mock)" };
+      };
+    },
+  },
 );
 
 await test(

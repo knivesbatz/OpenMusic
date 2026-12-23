@@ -1,6 +1,15 @@
-# OpenSpot 2.4.1
+# OpenSpot 2.5.0
 
 YouTube Music, Plex and your local files in one app.
+
+## New in 2.5.0
+- **Download a whole podcast.** A show's page has a "Download all" button for every episode. It asks
+  first when there are more than 10, turns green once they're all here, and pressed again removes
+  them. Downloaded episodes show the green arrow.
+- **Podcasts list every episode.** Only the newest 20 or so were shown; the rest now load right
+  after the page opens.
+- Removing downloads that are still waiting really stops them. YouTube ones carried on in the
+  background and left files behind.
 
 ## New in 2.4.1
 - **Fixed two songs playing at once on Android.** When Android closed the app's screen while music
