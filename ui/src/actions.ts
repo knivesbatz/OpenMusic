@@ -282,6 +282,12 @@ export async function removeDownloads(tracks: Track[], collectionId?: string) {
   for (const x of here) await api.downloadRemove(x.id).catch(() => {});
 }
 
+/** Cancel a download, also one still waiting its turn. */
+export async function cancelDownload(id: string) {
+  (await import("./ytdl")).cancelYouTube([id]);
+  await api.downloadCancel(id);
+}
+
 /** The menu entry for a list of songs: Download, or Remove download once they're all here. */
 function downloadItem(tracks: () => Promise<Track[]>, collectionId?: string): MenuItem {
   const marked = collectionId && useDownloadState.getState().collections[collectionId];
@@ -314,9 +320,12 @@ export function setSleepTimer(minutes: number | "track" | null) {
   if (minutes === null) return toast(t("sleepOff"));
   if (minutes === "track") {
     const uid = P.usePlayer.getState().queue.items[P.usePlayer.getState().queue.index]?.uid;
-    sleepUnsub = P.usePlayer.subscribe((s) => {
-      if (s.queue.items[s.queue.index]?.uid !== uid) {
-        P.pause();
+    sleepUnsub = P.usePlayer.subscribe((s, prev) => {
+      const ended = prev.duration > 0 && prev.position > prev.duration - 2;
+      // The next song, or this one again (repeat one), or the end of the queue.
+      if (s.queue.items[s.queue.index]?.uid !== uid || (ended && (s.position < 1 || (prev.playing && !s.playing)))) {
+        // Once the player has started the next song: pausing before that didn't stop it.
+        setTimeout(P.pause);
         sleepUnsub?.();
         sleepUnsub = undefined;
         useSleep.setState({ until: null });

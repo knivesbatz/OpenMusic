@@ -76,7 +76,8 @@ let ytPreloaded: { uid: string; videoId: string; ready: boolean } | null = null;
 function ytDeck(i = ytActive): YouTubeOutput {
   while (ytDecks.length < 2) {
     const idx = ytDecks.length;
-    const mine = () => idx === ytActive && get().output === "youtube";
+    // While the next song loads, what the outgoing one reports no longer counts.
+    const mine = () => idx === ytActive && get().output === "youtube" && !get().loading;
     ytDecks.push(
       new YouTubeOutput({
         onTime: (t, d) => (fadeTick(), mine() && onTime(t, d)),
@@ -133,7 +134,7 @@ function undoBackgroundPause(): boolean {
 }
 
 function resumeAfterBackground() {
-  if (!wantPlay) return;
+  if (!wantPlay || get().loading) return;
   if (get().output === "youtube") {
     if (ytDecks.length) ytDeck().play();
   } else if (decks.length) {
@@ -156,14 +157,16 @@ function ensureDecks() {
     a.preload = "auto";
     a.crossOrigin = "anonymous";
     const idx = i;
+    // While the next song loads, what the outgoing one reports no longer counts.
+    const mine = () => idx === active && get().output === "audio" && !get().loading;
     // Media events keep coming while the page's timers are throttled (app in the background), so
     // they also move a crossfade along.
-    a.addEventListener("timeupdate", () => (fadeTick(), idx === active && onTime(a.currentTime, a.duration)));
-    a.addEventListener("durationchange", () => idx === active && onTime(a.currentTime, a.duration));
-    a.addEventListener("play", () => idx === active && ((wantPlay = true), set({ playing: true })));
-    a.addEventListener("pause", () => idx === active && !fading && !undoBackgroundPause() && set({ playing: false }));
-    a.addEventListener("ended", () => idx === active && onEnded());
-    a.addEventListener("error", () => idx === active && a.src && onError(a.error?.message || "media error"));
+    a.addEventListener("timeupdate", () => (fadeTick(), mine() && onTime(a.currentTime, a.duration)));
+    a.addEventListener("durationchange", () => mine() && onTime(a.currentTime, a.duration));
+    a.addEventListener("play", () => idx === active && get().output === "audio" && wantPlay && set({ playing: true }));
+    a.addEventListener("pause", () => mine() && !fading && !undoBackgroundPause() && set({ playing: false }));
+    a.addEventListener("ended", () => mine() && onEnded());
+    a.addEventListener("error", () => idx === active && get().output === "audio" && a.getAttribute("src") && onError(a.error?.message || "media error"));
     decks.push(a);
   }
 }
@@ -206,6 +209,13 @@ function stopAll() {
   }
   preloaded = null;
   stopYouTube();
+}
+
+/** Silence the outgoing song at once: working out the next one's stream can take seconds. (The
+ * YouTube player is muted, not stopped: stopping it reports "ended". Loading sets its volume.) */
+function hush() {
+  for (const a of decks) a.pause();
+  for (const d of ytDecks) d.setVolume(0);
 }
 
 // ---- stream resolution -----------------------------------------------------------------------
@@ -262,6 +272,8 @@ async function loadCurrent(autoplay: boolean, startAt = 0) {
     set({ queue: Q.advance(s.queue, i) });
     return loadCurrent(autoplay, 0);
   }
+  // Pausing while it loads clears this, and the song then waits instead of starting anyway.
+  wantPlay = autoplay;
   set({ loading: true, position: startAt, duration: (item.track.durationMs ?? 0) / 1000 });
   try {
     ensureDecks();
@@ -293,14 +305,14 @@ async function loadCurrent(autoplay: boolean, startAt = 0) {
       startedTrack(item);
       return;
     }
+    hush();
     const [stream, gain] = await Promise.all([resolve(item.track), gainFor(item.track)]);
     if (token !== loadToken) return;
-    for (const a of decks) a.pause();
     if (stream.kind === "youtube") {
       set({ output: "youtube", quality: null, offline: false });
       if (ytDecks.length) ytDeck(1 - ytActive).stop();
       ytPreloaded = null;
-      await ytDeck().load(stream.videoId, startAt, autoplay, volume());
+      await ytDeck().load(stream.videoId, startAt, () => wantPlay, volume());
     } else {
       stopYouTube();
       const a = deck();
@@ -309,7 +321,7 @@ async function loadCurrent(autoplay: boolean, startAt = 0) {
       a.volume = deckVolume();
       if (startAt) a.currentTime = startAt;
       set({ output: "audio", quality: stream.quality, offline: stream.offline });
-      if (autoplay) await a.play();
+      if (wantPlay) await a.play();
     }
     if (token !== loadToken) return;
     set({ loading: false });
@@ -367,7 +379,7 @@ async function youTubeRefused(message: string) {
     deckGain[active] = 1;
     a.volume = deckVolume();
     set({ output: "audio", quality: null, offline: false, loading: false });
-    await a.play();
+    if (wantPlay) await a.play();
   } catch (e) {
     if (token !== loadToken || interrupted(e)) return;
     onError(`${message} (${errorMessage(e)})`);
@@ -377,12 +389,17 @@ async function youTubeRefused(message: string) {
 let errorStreak = 0;
 function onError(message: string) {
   const item = Q.current(get().queue);
-  set({ loading: false, playing: false });
+  // Nothing is loaded for this song: Play tries it again (never the one before it).
+  loadToken++;
+  for (const a of decks) a.pause();
+  stopYouTube();
+  set({ loading: false, playing: false, output: null });
   if (!item) return;
   toast(`“${item.track.title}”: ${message}`);
   // Skip unavailable tracks, but never spin through a whole queue of failures.
-  if (++errorStreak < 3) next(true);
-  else errorStreak = 0;
+  if (wantPlay && ++errorStreak < 3) return next(true);
+  errorStreak = 0;
+  wantPlay = false;
 }
 
 function onTime(t: number, d: number) {
@@ -398,6 +415,7 @@ function onTime(t: number, d: number) {
   set({ position: t, duration: dur });
   if (t > 1) errorStreak = 0;
   trackScrobble();
+  if (s.playing) savePosition();
   if (!s.output || !s.playing) return;
   const remaining = dur - t;
   const settings = useSettings.getState();
@@ -440,10 +458,11 @@ async function preloadYouTube(item: Q.QItem) {
     if (stream.kind !== "youtube" || ytPreloaded?.uid !== item.uid) return;
     ytPreloaded.videoId = stream.videoId;
     // Cued (not playing) and silent until the transition.
-    await ytDeck(1 - ytActive).load(stream.videoId, 0, false, 0);
+    await ytDeck(1 - ytActive).load(stream.videoId, 0, () => false, 0);
     if (ytPreloaded?.uid === item.uid) ytPreloaded.ready = true;
   } catch {
-    ytPreloaded = null;
+    /* stays "not ready": the song loads the usual way when its turn comes (dropping the entry
+       made every time update try again) */
   }
 }
 
@@ -516,7 +535,7 @@ async function preload(item: Q.QItem) {
     idle.load();
     preloaded.src = src;
   } catch {
-    preloaded = null;
+    /* as in preloadYouTube: no source, so the song loads the usual way */
   }
 }
 
@@ -594,13 +613,17 @@ function fetchAutoplay(): Promise<boolean> {
 
 /** The queue ran out: continue with Autoplay songs if that's on, otherwise stop. */
 async function autoplayRadio() {
+  const token = loadToken;
   set({ loading: true });
   const added = await fetchAutoplay();
+  // Something else was started meanwhile: leave it alone.
+  if (token !== loadToken) return;
   const s = get();
   const i = added ? Q.nextIndex(s.queue, s.repeat, true, canPlay) : -1;
   if (i < 0 || i === s.queue.index) {
-    wantPlay = false;
-    set({ playing: false, loading: false });
+    // Next on the last song: the song itself stops too, not just the buttons.
+    set({ loading: false });
+    pause();
     return;
   }
   set({ queue: Q.advance(s.queue, i) });
@@ -649,18 +672,32 @@ function persistSoon() {
   clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
     const s = get();
-    const tracks = s.queue.items.map((i) => ({ t: i.track, m: i.manual }));
+    // `o`: the place in the list before shuffling, so Shuffle can be undone after a restart.
+    const order = new Map(s.queue.unshuffled?.map((u, i) => [u, i]));
+    const tracks = s.queue.items.map((i) => ({ t: i.track, m: i.manual, o: order.get(i.uid) }));
     api
       .queueSave({ tracks, index: s.queue.index, context: s.context, position: s.position, shuffle: s.shuffle, repeat: s.repeat })
       .catch(() => {});
   }, 1500);
 }
 
+/** Where the song is, every 10 s while it plays (the queue itself is saved only when it changes):
+ * after a restart a song or a long podcast goes on from there. */
+let positionSaved = 0;
+function savePosition(force = false) {
+  const s = get();
+  const cur = Q.current(s.queue);
+  if (!inTauri || retired || !cur || (!force && Date.now() - positionSaved < 10_000)) return;
+  positionSaved = Date.now();
+  api.kvSet("player.position", { index: s.queue.index, id: cur.track.id, position: s.position }).catch(() => {});
+}
+
 export async function restore() {
   if (!inTauri) return;
   try {
-    const raw = (await api.queueLoad()) as {
-      tracks: { t: Track; m: boolean }[];
+    const [saved, at] = await Promise.all([api.queueLoad(), api.kvGet<{ index: number; id: string; position: number }>("player.position").catch(() => null)]);
+    const raw = saved as {
+      tracks: { t: Track; m: boolean; o?: number }[];
       index: number;
       context: PlayContext | null;
       position: number;
@@ -670,10 +707,13 @@ export async function restore() {
     if (!raw || !Array.isArray(raw.tracks)) return;
     const items = raw.tracks.map((x) => ({ uid: Q.newUid(), track: x.t, manual: !!x.m }));
     const index = Math.min(Math.max(-1, raw.index), items.length - 1);
+    const order = raw.tracks.flatMap((x, i) => (x.o === undefined || x.o === null ? [] : [{ o: x.o, uid: items[i].uid }]));
+    const unshuffled = raw.shuffle ? order.sort((a, b) => a.o - b.o).map((x) => x.uid) : null;
+    const known = at && at.index === index && at.id === items[index]?.track.id;
     set({
-      queue: { items, index, unshuffled: null },
+      queue: { items, index, unshuffled },
       context: raw.context,
-      position: raw.position || 0,
+      position: (known ? at.position : raw.position) || 0,
       shuffle: !!raw.shuffle,
       repeat: ["off", "all", "one"].includes(raw.repeat) ? raw.repeat : "off",
       duration: (items[index]?.track.durationMs ?? 0) / 1000,
@@ -747,6 +787,8 @@ export function play() {
   if (retired) return;
   const s = get();
   if (!Q.current(s.queue)) return;
+  wantPlay = true;
+  if (s.loading && s.output !== null) return set({ playing: true }); // starts once it's loaded
   if (s.output === null || (s.output === "audio" && !deck()?.src)) {
     loadCurrent(true, s.position);
     return;
@@ -780,6 +822,7 @@ export function pause() {
     }
   }
   set({ playing: false });
+  savePosition(true);
 }
 
 export function toggle() {

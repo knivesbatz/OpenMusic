@@ -2616,9 +2616,10 @@ pub fn download_list(state: S) -> Result<Vec<downloads::DownloadInfo>> {
     downloads::list(&state)
 }
 
-#[tauri::command]
-pub fn download_cancel(state: S, id: String) {
-    downloads::cancel(&state, &id)
+#[tauri::command(async)]
+pub fn download_cancel(app: AppHandle, state: S, id: String) {
+    downloads::cancel(&state, &id);
+    let _ = app.emit("downloads-changed", &id);
 }
 
 #[tauri::command(async)]

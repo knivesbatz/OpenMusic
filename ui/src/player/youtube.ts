@@ -150,12 +150,13 @@ export class YouTubeOutput {
     }
   }
 
-  async load(videoId: string, startAt: number, autoplay: boolean, volume: number) {
+  /** `autoplay` is asked once the player is ready (building it can take seconds). */
+  async load(videoId: string, startAt: number, autoplay: () => boolean, volume: number) {
     // The song playing now keeps its player; the private session applies from the next one.
     if (this.ready && this.madePrivate !== privateHost) this.reset();
     await this.init();
     this.player!.setVolume(Math.round(volume * 100));
-    if (autoplay) this.player!.loadVideoById({ videoId, startSeconds: startAt });
+    if (autoplay()) this.player!.loadVideoById({ videoId, startSeconds: startAt });
     else this.player!.cueVideoById({ videoId, startSeconds: startAt });
   }
 

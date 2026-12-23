@@ -11,7 +11,7 @@ import { Loading, Select, useAsync } from "../components/common";
 import * as I from "../components/Icons";
 import { TrackList } from "../components/TrackList";
 import { useT, type Key } from "../i18n";
-import { downloadable, downloadTracks } from "../actions";
+import { cancelDownload, downloadable, downloadTracks } from "../actions";
 import * as P from "../player/engine";
 import { isMobileApp, openProfilePicker, refreshLibrary, setService, useApp } from "../store/app";
 import { signOut } from "../store/profile";
@@ -202,7 +202,7 @@ export function DownloadsPage() {
               </button>
             )}
             {(d.status === "downloading" || d.status === "queued") && (
-              <button className="pill ghost small" onClick={() => api.downloadCancel(d.track.id).then(load)}>
+              <button className="pill ghost small" onClick={() => cancelDownload(d.track.id).then(load)}>
                 {t("cancel")}
               </button>
             )}

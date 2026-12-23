@@ -1,6 +1,23 @@
-# OpenSpot 2.5.0
+# OpenSpot 2.5.1
 
 YouTube Music, Plex and your local files in one app.
+
+## New in 2.5.1
+Bug fixes, most of them in the player:
+- **Paused on screen, still playing:** pressing Next on the last song changed the buttons but the
+  music went on. It stops now.
+- **Pausing while a song loads** keeps it paused; it used to start anyway. The song before it also
+  goes quiet at once instead of playing on under the new title, where it could skip a song.
+- **Sleep timer, "End of track"** works: the next song used to start regardless.
+- **After a restart** a song or podcast goes on from where it was, and Shuffle can still be turned
+  off to get the original order back.
+- If the next song's stream can't be fetched ahead of time, it's asked for once, not four times a second.
+- Cancel works on YouTube downloads that are still waiting, and failed ones retry with a fresh
+  YouTube session.
+- Phones: the first tap on the mini player after a swipe works; very long queues open without
+  freezing; an interrupted swipe no longer leaves the song screen or a menu stuck halfway.
+- Android: swiping the app away always stops the music, and the notification's buttons still work
+  after Android has closed the app's screen.
 
 ## New in 2.5.0
 - **Download a whole podcast.** A show's page has a "Download all" button for every episode. It asks

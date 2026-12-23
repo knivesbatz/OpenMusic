@@ -248,7 +248,15 @@ jobs:
           npm run tauri -- android init --ci
           # The generated project starts with Tauri's placeholder launcher icons.
           npm run tauri -- icon ../../../assets/icons/openspot.png
-          npm run tauri -- android build --apk true --target aarch64 --ci
+          # Gradle's downloads (Maven Central) are sometimes refused for a while ("429 Too Many
+          # Requests"); what is already built is kept, so trying again is quick.
+          set -o pipefail
+          for wait in 60 180 0; do
+            npm run tauri -- android build --apk true --target aarch64 --ci 2>&1 | tee "$RUNNER_TEMP/apk.log" && exit 0
+            if [ "$wait" = 0 ] || ! grep -qE "status code (429|5[0-9][0-9])|Could not (GET|HEAD) " "$RUNNER_TEMP/apk.log"; then exit 1; fi
+            echo "::warning::A download was refused; trying again in $wait s."
+            sleep "$wait"
+          done
       - name: Sign APK
         working-directory: apps/openspot/src-tauri
         env:

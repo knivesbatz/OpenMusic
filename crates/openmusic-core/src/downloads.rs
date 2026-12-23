@@ -327,7 +327,10 @@ async fn fetch_ranges(app: &AppHandle, state: &AppState, t: &Track, url: &str, s
 pub fn cancel(state: &AppState, id: &str) {
     if let Some(flag) = state.downloads.lock().unwrap().get(id) {
         flag.store(true, Ordering::Relaxed);
+        return;
     }
+    // A YouTube song still waiting has no download to stop yet: it isn't started any more.
+    let _ = state.db().conn.execute("UPDATE downloads SET status='cancelled', updated_at=?2 WHERE track_id=?1 AND status='queued'", params![id, now()]);
 }
 
 pub fn remove(state: &AppState, id: &str) -> Result<()> {
@@ -372,6 +375,9 @@ mod tests {
         assert_eq!(listed.len(), 2);
         assert!(listed.iter().all(|d| d.status == "queued"));
         assert!(wanted(&state, &a.id));
+        cancel(&state, &a.id);
+        assert!(!wanted(&state, &a.id), "cancelled while it waited");
+        assert_eq!(queue_youtube(&state, std::slice::from_ref(&a)).unwrap().len(), 1, "and can be started again");
         remove(&state, &a.id).unwrap();
         assert!(!wanted(&state, &a.id), "removed while it waited: not fetched");
     }

@@ -190,7 +190,11 @@ export function PlayerBar() {
         if (swiped.current) return void (swiped.current = false);
         if (tr && isTouch() && !(e.target as HTMLElement).closest("button:not(.pb-art):not(.link), input")) useUi.setState({ fullscreen: true });
       }}
-      onTouchStart={(e) => (touchX.current = e.touches[0].clientX)}
+      onTouchStart={(e) => {
+        touchX.current = e.touches[0].clientX;
+        // Browsers send no click after a swipe, so this one is a new touch.
+        swiped.current = false;
+      }}
       onTouchEnd={(e) => {
         const x0 = touchX.current;
         touchX.current = null;
