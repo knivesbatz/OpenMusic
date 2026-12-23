@@ -1773,6 +1773,15 @@ pub async fn playlist(app: AppHandle, state: S<'_>, id: String) -> Result<Playli
     Ok(page)
 }
 
+/// Every episode of a YouTube Music show (`playlist` returns only the newest ones, to open fast).
+#[tauri::command]
+pub async fn podcast_episodes(app: AppHandle, state: S<'_>, id: String) -> Result<Vec<Track>> {
+    if provider_of(&state, &id)? != Provider::YouTube {
+        return Err(Error::NotFound(id));
+    }
+    yt_call!(app, state, |y| y.podcast_episodes(&id))
+}
+
 /// One provider's library listing (see [`library`]).
 async fn library_part(app: &AppHandle, state: &Arc<AppState>, p: Provider, refresh: bool) -> Option<Part<Library>> {
     match p {
@@ -2571,7 +2580,7 @@ pub async fn yt_fetch(state: S<'_>, url: String, method: String, headers: Vec<(S
 
 /// Queue YouTube songs for download; returns the ones the UI should resolve and hand to
 /// [`yt_download`] (not already done or on their way).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn yt_download_queue(app: AppHandle, state: S, tracks: Vec<Track>) -> Result<Vec<Track>> {
     let tracks: Vec<Track> = tracks.into_iter().filter(|t| state.may_use(Provider::YouTube, &t.id)).collect();
     let out = downloads::queue_youtube(&state, &tracks)?;

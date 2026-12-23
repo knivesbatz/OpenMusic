@@ -618,6 +618,10 @@ p { margin: 0 0 8px; }
 .podcast-about { position: sticky; top: calc(var(--topbar-h, 68px) + 12px); }
 .podcast-about p { line-height: 1.5; white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 12; -webkit-box-orient: vertical; overflow: hidden; }
 .ep-row { display: flex; gap: 16px; padding: 16px 12px; border-top: 1px solid #ffffff14; border-radius: 6px; transition: background 0.15s; }
+/* A long show has hundreds of episodes: rows off screen aren't laid out or painted. */
+.podcast-eps .ep-row { content-visibility: auto; contain-intrinsic-size: auto 150px; }
+.pill.dl-all { display: inline-flex; align-items: center; gap: 8px; padding: 6px 16px; }
+.dl-all.on { color: var(--green); }
 .ep-row:hover { background: var(--hover); }
 .ep-row.current .ep-title { color: var(--green); }
 .ep-art.art { width: 112px; height: 112px; flex: none; border-radius: 6px; }

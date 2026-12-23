@@ -131,12 +131,18 @@ export async function audioStream(videoId: string, gvs?: string): Promise<AudioS
 
 const PARALLEL = 2;
 
+/** Songs removed from Downloads while they waited: skipped when their turn comes. */
+const cancelled = new Set<string>();
+export const cancelYouTube = (ids: string[]) => ids.forEach((id) => cancelled.add(id));
+
 /** Download YouTube songs (already queued in Rust: `yt_download_queue`), a couple at a time.
  * Returns the titles that failed. */
 export async function downloadYouTube(tracks: Track[]): Promise<string[]> {
   const failed: string[] = [];
   const todo = [...tracks];
+  for (const t of tracks) cancelled.delete(t.id);
   const one = async (t: Track) => {
+    if (cancelled.has(t.id)) return;
     const videoId = t.streamKey ?? t.id.replace(/^yt:/, "");
     const attempt = async (gvs?: string) => {
       const s = await audioStream(videoId, gvs);
@@ -153,6 +159,7 @@ export async function downloadYouTube(tracks: Track[]): Promise<string[]> {
         await attempt((await accountBinding()) ?? undefined);
       }
     } catch (e) {
+      if (cancelled.has(t.id)) return;
       const message = (e as { message?: string })?.message ?? String(e);
       failed.push(t.title);
       // Errors from the download itself are recorded by Rust; these are from working out the stream.

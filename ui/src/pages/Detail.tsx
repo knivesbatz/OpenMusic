@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { albumMenu, artistMenu, canChangeCover, changeCover, downloadable, downloadTracks, removeDownloads, likedMenu, likesOn, playlistMenu, providerOfId, toggleSaved, trackHead, trackMenu } from "../actions";
 import { api, artUrl, inTauri } from "../api";
-import { Art, ArtistName, ErrorBox, Loading, PlayFab, ProviderNotes, TitleText, useAsync, useListDownload, usePageTitle, usePhoneLayout, useProvidersKey } from "../components/common";
+import { Art, ArtistName, DownloadMark, ErrorBox, Loading, PlayFab, ProviderNotes, TitleText, useAsync, useListDownload, usePageTitle, useDownloadStatus, usePhoneLayout, useProvidersKey } from "../components/common";
 import * as I from "../components/Icons";
 import { TrackList } from "../components/TrackList";
 import { localError, translate, useT } from "../i18n";
@@ -762,6 +762,7 @@ function EpisodeRow({ ep, onPlay }: { ep: Track; onPlay: () => void }) {
   const current = usePlayer((s) => s.queue.items[s.queue.index]?.track.id === ep.id);
   const playing = usePlayer((s) => s.playing) && current;
   const saved = useApp((s) => s.saved.episodes.some((e) => e.id === ep.id));
+  const dl = useDownloadStatus(ep.id);
   return (
     <div className={cls("ep-row", current && "current")} onContextMenu={(e) => openMenu(e, trackMenuFor(ep), trackHead(ep))}>
       <Art src={ep.artwork} size={240} className="ep-art" />
@@ -774,6 +775,7 @@ function EpisodeRow({ ep, onPlay }: { ep: Track; onPlay: () => void }) {
           <button className="ep-play" aria-label={playing ? t("pause") : t("play")} onClick={playing ? P.pause : onPlay}>
             {playing ? <I.IPause size={18} /> : <I.IPlay size={18} />}
           </button>
+          <DownloadMark state={dl} size={16} />
           <span className="muted small">{[ep.published, ep.durationMs ? fmtLong(t, ep.durationMs / 1000) : null].filter(Boolean).join(" • ")}</span>
           <span className="grow" />
           <button className={cls("icon-btn", saved && "on")} aria-pressed={saved} aria-label={saved ? t("removeFromYourEpisodes") : t("saveToYourEpisodes")} title={saved ? t("removeFromYourEpisodes") : t("saveToYourEpisodes")} onClick={() => toggleSaved({ kind: "episode", v: ep })}>
@@ -790,13 +792,46 @@ function EpisodeRow({ ep, onPlay }: { ep: Track; onPlay: () => void }) {
 
 const trackMenuFor = (ep: Track) => trackMenu(ep, {});
 
+/** "Download all" on a show: every episode, not only those listed so far. As the download button of
+ * a playlist: green once they're all here, and pressed again it removes them. */
+function DownloadAllEpisodes({ id, tracks, complete }: { id: string; tracks: Track[]; complete: boolean }) {
+  const t = useT();
+  useProvidersKey();
+  const [asking, setAsking] = useState(false);
+  const state = useListDownload(useMemo(() => tracks.map((x) => x.id), [tracks]));
+  const dl = state === "done" && !complete ? null : state;
+  if (!dl && !tracks.some(downloadable)) return null;
+  const onClick = async () => {
+    if (dl) return removeDownloads(tracks, id);
+    setAsking(true);
+    try {
+      const all = complete ? tracks : await api.podcastEpisodes(id);
+      setAsking(false);
+      await downloadTracks(all, id);
+    } catch (e) {
+      setAsking(false);
+      toast(localError(e));
+    }
+  };
+  return (
+    <button className={cls("pill ghost dl-all", dl && "on")} disabled={asking} title={dl ? t("removeDownload") : undefined} onClick={onClick}>
+      {dl === "done" ? <I.IDownloaded size={18} /> : <I.IDownload size={18} />}
+      {t(dl === "done" ? "downloaded" : dl === "busy" ? "statusDownloading" : "downloadAllEpisodes")}
+    </button>
+  );
+}
+
 /** A show, laid out like Spotify's: header, Follow, the episode list and About. */
 export function PodcastPage({ id }: { id: string }) {
   const t = useT();
   const { data, error, loading, reload } = useAsync(() => api.playlist(id), [id]);
+  // The page opens with the newest episodes; the rest of the show follows.
+  const all = useAsync(() => api.podcastEpisodes(id), [id]);
   // Episodes newest first (the provider's order) or oldest first, remembered per show.
   const oldestFirst = useOldestFirst(id);
-  usePageTitle(data?.playlist.title, () => data && P.playAll(orderEpisodes(data.tracks, oldestFirst), { kind: "playlist", id, title: data.playlist.title, artwork: data.playlist.artwork }), {
+  const listed = all.data?.length ? all.data : data?.tracks;
+  const tracks = useMemo(() => orderEpisodes(listed ?? [], oldestFirst), [listed, oldestFirst]);
+  usePageTitle(data?.playlist.title, () => data && P.playAll(tracks, { kind: "playlist", id, title: data.playlist.title, artwork: data.playlist.artwork }), {
     art: data?.playlist.artwork,
     ctxId: id,
   });
@@ -804,7 +839,6 @@ export function PodcastPage({ id }: { id: string }) {
   if (loading && !data) return <Loading />;
   if (error || !data) return <ErrorBox message={error ?? t("errorGeneric")} onRetry={reload} />;
   const { playlist } = data;
-  const tracks = orderEpisodes(data.tracks, oldestFirst);
   const ctx: PlayContext = { kind: "playlist", id, title: playlist.title, artwork: playlist.artwork };
   const podcast = { id, title: playlist.title, author: playlist.owner ?? null, artwork: playlist.artwork ?? null };
   return (
@@ -814,6 +848,7 @@ export function PodcastPage({ id }: { id: string }) {
         <button className={cls("pill ghost follow", following && "on")} aria-pressed={following} onClick={() => toggleSaved({ kind: "podcast", v: podcast })}>
           {following ? t("following") : t("follow")}
         </button>
+        <DownloadAllEpisodes id={id} tracks={tracks} complete={!!all.data?.length} />
         <span className="grow" />
         {tracks.length > 0 && <PlayFab big label={t("play")} onClick={() => P.playAll(tracks, ctx)} />}
       </div>
@@ -835,6 +870,7 @@ export function PodcastPage({ id }: { id: string }) {
             )}
           </div>
           {tracks.length ? tracks.map((ep, i) => <EpisodeRow key={ep.id} ep={ep} onPlay={() => P.playTracks(tracks, i, ctx)} />) : <p className="muted">{t("empty")}</p>}
+          {all.loading && <Loading />}
         </section>
         {playlist.description && (
           <aside className="podcast-about">

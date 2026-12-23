@@ -204,6 +204,7 @@
         : { artist: artists[0], description: "Sample artist used for UI screenshots.", topTracks: tracks.slice(0, 10), albums: albums.slice(0, 5), singles: albums.slice(5), appearsOn: albums.slice(2, 6), related: artists.slice(1),
             localTracks: [localTrack], localAlbums: [] },
     // "plex:big" is a 50,000-track playlist for the large-list performance check.
+    podcast_episodes: () => eps,
     playlist: (a) => {
       const id = a && a.id;
       if (id === "plex:big")
@@ -240,6 +241,7 @@
     // Here yt_fetch fails, as with no network: the song is marked failed.
     yt_download_queue: (a) => {
       for (const t of a.tracks) state.downloads.push({ track: t, status: "queued", bytes: 0, total: null, error: null });
+      emitSoon("downloads-changed", null);
       return a.tracks;
     },
     yt_fetch: () => {

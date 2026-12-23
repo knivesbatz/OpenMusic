@@ -746,6 +746,19 @@ fn page_tracks(v: &Value) -> Vec<Track> {
     out
 }
 
+/// A podcast page's episodes. They show the show's own cover (YouTube's per-episode thumbnails are
+/// video frames); an episode keeps its thumbnail only when the show has no cover.
+fn page_episodes(v: &Value, artwork: &Option<String>) -> Vec<Track> {
+    let mut tracks = page_tracks(v);
+    for t in tracks.iter_mut() {
+        t.episode = true;
+        if artwork.is_some() {
+            t.artwork = artwork.clone();
+        }
+    }
+    tracks
+}
+
 /// Identities from `account/accounts_list`.
 pub fn parse_accounts(v: &Value) -> Vec<YtAccount> {
     let mut items = Vec::new();
@@ -1408,15 +1421,7 @@ impl Ytm {
         let v = self.browse(id.trim_start_matches("yt:")).await?;
         let h = header_of(&v);
         let artwork = h.and_then(thumbnail);
-        let mut tracks = page_tracks(&v);
-        for t in tracks.iter_mut() {
-            t.episode = true;
-            // Episodes show the show's own cover (YouTube's per-episode thumbnails are video
-            // frames); an episode keeps its thumbnail only when the page has no cover.
-            if artwork.is_some() {
-                t.artwork = artwork.clone();
-            }
-        }
+        let tracks = page_episodes(&v, &artwork);
         Ok(PlaylistPage {
             playlist: Playlist {
                 id: id.into(),
@@ -1429,6 +1434,32 @@ impl Ytm {
             },
             tracks,
         })
+    }
+
+    /// Every episode of a show: its page holds only the newest 20 or so ([`Self::podcast`]), the
+    /// rest come 100 at a time. A page that fails is an error, so "download all" never quietly
+    /// means "some".
+    pub async fn podcast_episodes(&self, id: &str) -> Result<Vec<Track>> {
+        let mut page = self.browse(id.trim_start_matches("yt:")).await?;
+        let artwork = header_of(&page).and_then(thumbnail);
+        let mut tracks = page_episodes(&page, &artwork);
+        // 200 pages is about 20,000 episodes; the limit only stops an endless answer.
+        for _ in 0..200 {
+            let Some((token, command)) = continuation_token(&page) else { break };
+            page = if command {
+                self.post("browse", json!({ "continuation": token }), "").await?
+            } else {
+                let t = urlencoding::encode(&token).into_owned();
+                self.post("browse", json!({}), &format!("&ctoken={t}&continuation={t}&type=next")).await?
+            };
+            let more = page_episodes(&page, &artwork);
+            if more.is_empty() {
+                break;
+            }
+            tracks.extend(more);
+        }
+        dedupe(&mut tracks, |t| t.id.clone());
+        Ok(tracks)
     }
 
     async fn library_items(&self, browse_id: &str) -> Result<Vec<MediaItem>> {
